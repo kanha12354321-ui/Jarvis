@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Jarvis — Single File Static Chat</title>
+  <style>
+    :root{--bg:#f7f9fb;--card:#fff;--muted:#6b7280;--accent:#0b74de}
+    body{font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,Arial;margin:0;background:var(--bg);color:#111}
+    .wrap{max-width:900px;margin:28px auto;padding:20px}
+    .card{background:var(--card);border-radius:12px;box-shadow:0 6px 18px rgba(16,24,40,0.06);padding:18px}
+    header h1{margin:0;font-size:20px}
+    .row{display:flex;gap:8px;align-items:center;margin-top:12px}
+    input[type=text], input[type=url], textarea{width:100%;padding:10px;border:1px solid #e6eef8;border-radius:8px}
+    #chat{height:56vh;overflow:auto;border:1px solid #eef3fb;border-radius:8px;padding:12px;background:#fcfeff}
+    .msg{margin:8px 0;display:block}
+    .msg.user{text-align:right;color:#0b1320}
+    .msg.bot{text-align:left;color:#044a10}
+    footer{display:flex;gap:8px;margin-top:12px}
+    button{background:var(--accent);color:#fff;border:none;padding:10px 14px;border-radius:8px;cursor:pointer}
+    .muted{color:var(--muted);font-size:13px}
+    .small{font-size:13px}
+    .notice{background:#fff7e6;border-left:4px solid #ffd28a;padding:8px;border-radius:6px;margin-top:12px}
+    @media (max-width:600px){.row{flex-direction:column;align-items:stretch}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <header>
+        <h1>Jarvis — Chat</h1>
+        <p class="muted small">Client-side chat demo. Configure your API key in Settings.</p>
+      </header>
+
+      <div class="row" style="margin-top:12px;align-items:center">
+        <label style="min-width:110px;flex:0 0 110px" class="small muted">API Key</label>
+        <div id="keyStatus" class="small muted">Not set</div>
+        <a href="settings.html" style="margin-left:auto;color:var(--accent);text-decoration:none">Settings</a>
+      </div>
+
+      <div class="row" style="margin-top:8px;align-items:center">
+        <label style="min-width:110px;flex:0 0 110px" class="small muted">Model</label>
+        <select id="modelSelect"></select>
+        <div id="endpointStatus" style="margin-left:8px" class="small muted"></div>
+      </div>
+
+      <div class="notice small">Use temporary/test keys only.</div>
+
+      <div id="chat" aria-live="polite" role="log" style="margin-top:12px"></div>
+
+      <div style="margin-top:12px" class="row">
+        <input id="input" type="text" placeholder="Type a message..." />
+        <button id="send">Send</button>
+        <button id="clear" style="background:#6b7280;margin-left:6px">Clear</button>
+      </div>
+
+      <div style="margin-top:12px" class="muted small">Tip: For Google Gemini the page will send your key in the <code>X-goog-api-key</code> header and the request body as <code>{contents:[{parts:[{text:...}]}]}</code>.</div>
+    </div>
+  </div>
+
+  <script>
+    const keyStatusEl = document.getElementById('keyStatus');
+    const endpointStatusEl = document.getElementById('endpointStatus');
+    const modelSelectEl = document.getElementById('modelSelect');
+    const inputEl = document.getElementById('input');
+    const sendBtn = document.getElementById('send');
+    const clearBtn = document.getElementById('clear');
+    const chat = document.getElementById('chat');
+
+    function append(role, text){
+      const d = document.createElement('div');
+      d.className = 'msg ' + (role === 'user' ? 'user' : 'bot');
+      d.textContent = (role === 'user' ? 'You: ' : 'Jarvis: ') + text;
+      chat.appendChild(d);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    function findFirstString(obj){
+      if (obj == null) return null;
+      if (typeof obj === 'string') return obj;
+      if (Array.isArray(obj)){
+        for (const e of obj){
+          const s = findFirstString(e);
+          if (s) return s;
+        }
+      } else if (typeof obj === 'object'){
+        for (const k of Object.keys(obj)){
+          const s = findFirstString(obj[k]);
+          if (s) return s;
+        }
+      }
+      return null;
+    }
+
+    function removeSavedKey(){ localStorage.removeItem('jarvis_api_key'); localStorage.removeItem('jarvis_api_key_expiry'); }
+
+    function getSavedKey(){
+      const k = localStorage.getItem('jarvis_api_key');
+      const exp = localStorage.getItem('jarvis_api_key_expiry');
+      if (!k) return '';
+      if (exp){
+        if (Date.now() > Number(exp)){
+          removeSavedKey();
+          return '';
+        }
+      }
+      return k;
+    }
+    function getSavedCustomEndpoint(){ return localStorage.getItem('jarvis_custom_endpoint') || ''; }
+    function getSavedModel(){ return localStorage.getItem('jarvis_selected_model') || 'gemini-2.0-flash'; }
+    function setSavedModel(m){ localStorage.setItem('jarvis_selected_model', m); }
+
+    function buildEndpointForModel(model){
+      if (!model) return '';
+      if (model === 'custom') return getSavedCustomEndpoint();
+      return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+    }
+
+    function updateStatusUI(){
+      const key = localStorage.getItem('jarvis_api_key') || '';
+      const exp = localStorage.getItem('jarvis_api_key_expiry');
+      if (key){
+        if (exp && Date.now() <= Number(exp)){
+          const remainingMs = Number(exp) - Date.now();
+          const h = Math.floor(remainingMs/3600000); const m = Math.floor((remainingMs%3600000)/60000);
+          keyStatusEl.textContent = `Set (expires in ${h}h ${m}m)`;
+        } else if (exp && Date.now() > Number(exp)){
+          removeSavedKey();
+          keyStatusEl.textContent = 'Not set';
+        } else {
+          keyStatusEl.textContent = 'Set (no expiry)';
+        }
+      } else {
+        keyStatusEl.textContent = 'Not set';
+      }
+      if (modelSelectEl && modelSelectEl.options.length === 0){
+        const MODELS = [
+          'gemini-1.0','gemini-1.5','gemini-1.5-pro','gemini-1.5-mini','gemini-2.0',
+          'gemini-2.0-flash','gemini-2.1','gemini-pro-1','gemini-instant','gemini-small','custom'
+        ];
+        for (const m of MODELS){
+          const o = document.createElement('option'); o.value = m; o.textContent = m === 'custom' ? 'Custom (use saved endpoint)' : m; modelSelectEl.appendChild(o);
+        }
+      }
+      const model = getSavedModel();
+      if (modelSelectEl) modelSelectEl.value = model;
+      if (endpointStatusEl) endpointStatusEl.textContent = buildEndpointForModel(model) || '(no endpoint)';
+      getSavedKey();
+    }
+
+    modelSelectEl.addEventListener('change', ()=>{ setSavedModel(modelSelectEl.value); updateStatusUI(); });
+
+    async function sendMessage(message){
+      const key = getSavedKey().trim();
+      const model = modelSelectEl ? modelSelectEl.value : getSavedModel();
+      const endpoint = buildEndpointForModel(model).trim();
+      if (!key) { append('bot','Error: API key not set. Open Settings to add it.'); return; }
+      if (!endpoint) { append('bot','Error: endpoint is required (set model or custom endpoint in Settings)'); return; }
+
+      append('user', message);
+      const loading = document.createElement('div'); loading.className='msg bot'; loading.textContent='Jarvis: ...'; chat.appendChild(loading);
+      chat.scrollTop = chat.scrollHeight;
+      sendBtn.disabled = true; inputEl.disabled = true; if (clearBtn) clearBtn.disabled = true;
+
+      try {
+        const headers = { 'Content-Type': 'application/json' };
+        let body = { prompt: message };
+        if (endpoint.includes('generativelanguage.googleapis.com')){
+          headers['X-goog-api-key'] = key;
+          body = { contents: [ { parts: [ { text: message } ] } ] };
+        } else {
+          headers['Authorization'] = 'Bearer ' + key;
+        }
+
+        const resp = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+        const data = await resp.json();
+        if (chat.contains(loading)) chat.removeChild(loading);
+        if (!resp.ok){ append('bot', 'API error: ' + (data.error?.message || JSON.stringify(data))); return; }
+
+        function extractReply(d){
+          try {
+            if (d.candidates && d.candidates.length){
+              const c = d.candidates[0];
+              if (c.output && c.output.length && c.output[0].content){
+                return c.output[0].content.map(p=>p.text||findFirstString(p)).filter(Boolean).join(' ');
+              }
+              if (c.content) return findFirstString(c.content) || JSON.stringify(c.content);
+            }
+            if (d.output && d.output.length && d.output[0].content){
+              return d.output[0].content.map(p=>p.text||findFirstString(p)).filter(Boolean).join(' ');
+            }
+          } catch(e){}
+          return findFirstString(d) || JSON.stringify(d);
+        }
+
+        const reply = extractReply(data);
+        append('bot', reply);
+      } catch (err){
+        if (chat.contains(loading)) chat.removeChild(loading);
+        append('bot', 'Request failed: ' + (err.message || err));
+      } finally {
+        sendBtn.disabled = false; inputEl.disabled = false; if (clearBtn) clearBtn.disabled = false;
+      }
+    }
+
+    sendBtn.addEventListener('click', ()=>{ const v = inputEl.value.trim(); if (!v) return; inputEl.value=''; sendMessage(v); });
+    inputEl.addEventListener('keydown', (e)=>{ if (e.key === 'Enter') { e.preventDefault(); sendBtn.click(); } });
+    if (clearBtn) clearBtn.addEventListener('click', ()=>{ chat.innerHTML = ''; inputEl.focus(); });
+
+    // initialize
+    updateStatusUI();
+  </script>
+</body>
+</html>

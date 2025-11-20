@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Jarvis — Settings</title>
+  <style>
+    :root{--bg:#f7f9fb;--card:#fff;--muted:#6b7280;--accent:#0b74de}
+    body{font-family:Inter,ui-sans-serif,system-ui,Segoe UI,Roboto,Arial;margin:0;background:var(--bg);color:#111}
+    .wrap{max-width:700px;margin:28px auto;padding:20px}
+    .card{background:var(--card);border-radius:12px;box-shadow:0 6px 18px rgba(16,24,40,0.06);padding:18px}
+    .row{display:flex;gap:8px;align-items:center;margin-top:12px}
+    input[type=text], input[type=url], textarea, select{width:100%;padding:10px;border:1px solid #e6eef8;border-radius:8px}
+    button{background:var(--accent);color:#fff;border:none;padding:10px 14px;border-radius:8px;cursor:pointer}
+    .muted{color:var(--muted);font-size:13px}
+    @media (max-width:600px){.row{flex-direction:column;align-items:stretch}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <header>
+        <h1>Jarvis — Settings</h1>
+        <p class="muted small">Store your API key and custom endpoint here. Values are saved to browser storage (localStorage).</p>
+      </header>
+
+      <div class="row" style="margin-top:12px;align-items:center">
+        <label style="min-width:110px;flex:0 0 110px" class="small muted">API Key</label>
+        <input id="apiKey" type="text" placeholder="Paste your API key here" />
+        <label style="margin-left:8px;display:flex;align-items:center;font-size:13px;color:var(--muted)">
+          <input id="saveForHours" type="checkbox" checked style="margin-right:6px" /> Save 5 hours
+        </label>
+        <div id="expiryInfo" class="small muted" style="margin-left:8px">(no expiry)</div>
+      </div>
+
+      <div class="row" style="margin-top:8px">
+        <label style="min-width:110px;flex:0 0 110px" class="small muted">Custom Endpoint</label>
+        <input id="customEndpoint" type="url" placeholder="Optional custom endpoint (overrides model template)" />
+      </div>
+
+      <div class="row" style="margin-top:8px">
+        <label style="min-width:110px;flex:0 0 110px" class="small muted">Default Model</label>
+        <select id="defaultModel"></select>
+      </div>
+
+      <div style="margin-top:12px" class="row">
+        <button id="save">Save</button>
+        <button id="clear" style="background:#6b7280;margin-left:6px">Clear Key</button>
+        <button id="useSample" style="margin-left:6px">Use sample key (5h)</button>
+        <button id="resetAll" style="background:#e24b4b;margin-left:6px">Reset All</button>
+        <a id="back" href="jarvis-single-file.html" style="margin-left:auto;align-self:center;color:var(--accent);text-decoration:none">Back to Jarvis</a>
+      </div>
+
+      <div style="margin-top:12px" class="muted small">Settings are saved locally in your browser for convenience.</div>
+    </div>
+  </div>
+
+  <script>
+    const MODELS = [
+      'gemini-1.0', 'gemini-1.5', 'gemini-1.5-pro', 'gemini-1.5-mini', 'gemini-2.0',
+      'gemini-2.0-flash', 'gemini-2.1', 'gemini-pro-1', 'gemini-instant', 'gemini-small',
+      'custom'
+    ];
+
+    const apiKeyEl = document.getElementById('apiKey');
+    const customEndpointEl = document.getElementById('customEndpoint');
+    const defaultModelEl = document.getElementById('defaultModel');
+    const saveBtn = document.getElementById('save');
+    const clearBtn = document.getElementById('clear');
+    const saveForHoursEl = document.getElementById('saveForHours');
+    const expiryInfoEl = document.getElementById('expiryInfo');
+
+    // populate model select
+    for (const m of MODELS){
+      const opt = document.createElement('option'); opt.value = m; opt.textContent = m === 'custom' ? 'Custom (use saved endpoint)' : m; defaultModelEl.appendChild(opt);
+    }
+
+    function formatRemaining(ms){
+      if (ms <= 0) return 'expired';
+      const s = Math.floor(ms/1000);
+      const h = Math.floor(s/3600); const m = Math.floor((s%3600)/60);
+      return `${h}h ${m}m`;
+    }
+
+    function load(){
+      apiKeyEl.value = localStorage.getItem('jarvis_api_key') || '';
+      customEndpointEl.value = localStorage.getItem('jarvis_custom_endpoint') || '';
+      const sel = localStorage.getItem('jarvis_selected_model') || 'gemini-2.0-flash';
+      defaultModelEl.value = MODELS.includes(sel) ? sel : 'custom';
+      // load expiry
+      const exp = localStorage.getItem('jarvis_api_key_expiry');
+      if (exp){
+        const remaining = Number(exp) - Date.now();
+        if (remaining <= 0){
+          expiryInfoEl.textContent = '(expired)';
+          saveForHoursEl.checked = false;
+        } else {
+          expiryInfoEl.textContent = `(expires in ${formatRemaining(remaining)})`;
+          saveForHoursEl.checked = true;
+        }
+      } else {
+        expiryInfoEl.textContent = '(no expiry)';
+        saveForHoursEl.checked = true;
+      }
+    }
+
+    saveBtn.addEventListener('click', ()=>{
+      localStorage.setItem('jarvis_api_key', apiKeyEl.value.trim());
+      localStorage.setItem('jarvis_custom_endpoint', customEndpointEl.value.trim());
+      localStorage.setItem('jarvis_selected_model', defaultModelEl.value);
+      if (saveForHoursEl.checked){
+        const hours = 5;
+        const expiry = Date.now() + hours*60*60*1000;
+        localStorage.setItem('jarvis_api_key_expiry', String(expiry));
+      } else {
+        localStorage.removeItem('jarvis_api_key_expiry');
+      }
+      updateExpiryInfoDisplay();
+      saveBtn.textContent = 'Saved ✓';
+      setTimeout(()=> saveBtn.textContent='Save', 1200);
+    });
+
+    clearBtn.addEventListener('click', ()=>{
+      localStorage.removeItem('jarvis_api_key');
+      localStorage.removeItem('jarvis_api_key_expiry');
+      apiKeyEl.value = '';
+      updateExpiryInfoDisplay();
+      clearBtn.textContent = 'Cleared';
+      setTimeout(()=> clearBtn.textContent='Clear Key', 1200);
+    });
+
+    // Use the sample key and endpoint from your provided curl example
+    const useSampleBtn = document.getElementById('useSample');
+    useSampleBtn.addEventListener('click', ()=>{
+      // Provided sample values
+      const sampleKey = 'AIzaSyCl48hcQXs3D0icIusZVXp7XZGIDzx-d1A';
+      const sampleEndpoint = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent';
+      apiKeyEl.value = sampleKey;
+      customEndpointEl.value = sampleEndpoint;
+      saveForHoursEl.checked = true;
+      // trigger save to persist with 5-hour expiry
+      saveBtn.click();
+      useSampleBtn.textContent = 'Applied ✓';
+      setTimeout(()=> useSampleBtn.textContent = 'Use sample key (5h)', 1400);
+    });
+
+    // Reset all jarvis settings (clear localStorage keys used by this app)
+    const resetAllBtn = document.getElementById('resetAll');
+    resetAllBtn.addEventListener('click', ()=>{
+      localStorage.removeItem('jarvis_api_key');
+      localStorage.removeItem('jarvis_api_key_expiry');
+      localStorage.removeItem('jarvis_custom_endpoint');
+      localStorage.removeItem('jarvis_selected_model');
+      apiKeyEl.value = '';
+      customEndpointEl.value = '';
+      defaultModelEl.value = 'gemini-2.0-flash';
+      updateExpiryInfoDisplay();
+      resetAllBtn.textContent = 'Reset ✓';
+      setTimeout(()=> resetAllBtn.textContent = 'Reset All', 1200);
+    });
+
+    function updateExpiryInfoDisplay(){
+      const exp = localStorage.getItem('jarvis_api_key_expiry');
+      if (exp){
+        const remaining = Number(exp) - Date.now();
+        if (remaining <= 0){
+          expiryInfoEl.textContent = '(expired)';
+        } else {
+          expiryInfoEl.textContent = `(expires in ${formatRemaining(remaining)})`;
+        }
+      } else {
+        expiryInfoEl.textContent = '(no expiry)';
+      }
+    }
+
+    // update expiry display periodically
+    setInterval(updateExpiryInfoDisplay, 30*1000);
+
+    load();
+  </script>
+</body>
+</html>
